@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Telnyx AI Voice — WebRTC</title>
+<!-- SDK has Telnyx STUN/TURN (stun.telnyx.com, turn.telnyx.com) built in -->
+<script src="https://unpkg.com/@telnyx/webrtc@2.27.1/lib/bundle.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: #0a0a0f; color: #e8e8f0;
+    height: 100vh; display: flex; align-items: center; justify-content: center;
+  }
+  .card {
+    background: #13131e; border: 1px solid #1e1e30; border-radius: 20px;
+    padding: 40px; width: 360px; text-align: center;
+    box-shadow: 0 24px 64px rgba(0,0,0,0.6);
+  }
+  .logo { font-size: 11px; color: #555; letter-spacing: 3px; text-transform: uppercase; margin-bottom: 32px; }
+  .avatar {
+    width: 80px; height: 80px;
+    background: linear-gradient(135deg, #7c3aed, #3b82f6);
+    border-radius: 50%; margin: 0 auto 24px;
+    display: flex; align-items: center; justify-content: center; font-size: 32px;
+  }
+  .avatar.ringing { animation: pulse-ring 1.2s ease-in-out infinite; }
+  .avatar.active  { animation: pulse-glow 2s ease-in-out infinite; }
+  @keyframes pulse-ring {
+    0%   { box-shadow: 0 0 0 0   rgba(124,58,237,.7); }
+    70%  { box-shadow: 0 0 0 22px rgba(124,58,237,0); }
+    100% { box-shadow: 0 0 0 0   rgba(124,58,237,0); }
+  }
+  @keyframes pulse-glow {
+    0%,100% { box-shadow: 0 0 20px rgba(59,130,246,.3); }
+    50%     { box-shadow: 0 0 44px rgba(59,130,246,.7); }
+  }
+  h1 { font-size: 20px; font-weight: 600; margin-bottom: 6px; }
+  .subtitle { font-size: 12px; color: #555; margin-bottom: 28px; }
+  .visualizer {
+    height: 48px; display: flex; align-items: center; justify-content: center;
+    gap: 3px; margin-bottom: 20px; opacity: 0; transition: opacity .4s;
+  }
+  .visualizer.on { opacity: 1; }
+  .bar { width: 3px; background: #3b82f6; border-radius: 2px; height: 4px; }
+  .visualizer.on .bar { animation: wave .9s ease-in-out infinite; }
+  .bar:nth-child(2){animation-delay:.1s}.bar:nth-child(3){animation-delay:.2s}
+  .bar:nth-child(4){animation-delay:.35s}.bar:nth-child(5){animation-delay:.2s}
+  .bar:nth-child(6){animation-delay:.1s}.bar:nth-child(7){animation-delay:.05s}
+  @keyframes wave { 0%,100%{height:4px} 50%{height:36px} }
+  .timer { font-size: 24px; font-weight: 700; letter-spacing: 3px; margin-bottom: 16px; display: none; }
+  .status { font-size: 13px; color: #555; height: 20px; margin-bottom: 28px; transition: color .3s; }
+  .status.ok   { color: #22c55e; }
+  .status.ring { color: #f59e0b; }
+  .status.err  { color: #ef4444; }
+  .btn {
+    width: 100%; padding: 14px; border: none; border-radius: 12px;
+    font-size: 15px; font-weight: 600; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    transition: opacity .2s, transform .1s;
+  }
+  .btn:active { transform: scale(.98); }
+  .btn:disabled { opacity: .35; cursor: not-allowed; }
+  #btnCall { background: linear-gradient(135deg,#7c3aed,#3b82f6); color:#fff; }
+  #btnCall:not(:disabled):hover { opacity:.9; }
+  #btnEnd  { background:#ef4444; color:#fff; display:none; }
+  #btnEnd:hover { opacity:.85; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: #0f0f1a; border: 1px solid #1e1e30;
+    border-radius: 20px; padding: 5px 14px;
+    font-size: 11px; color: #555; margin-top: 24px;
+  }
+  .dot { width:6px; height:6px; border-radius:50%; background:#22c55e; }
+  .dot.yellow { background:#f59e0b; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="logo">Telnyx · AI Voice</div>
+  <div class="avatar" id="avatar">🤖</div>
+  <h1>Voice Assistant</h1>
+  <p class="subtitle">GPT-4o · deepgram/flux · WebRTC/Opus</p>
+  <div class="visualizer" id="viz">
+    <div class="bar"></div><div class="bar"></div><div class="bar"></div>
+    <div class="bar"></div><div class="bar"></div><div class="bar"></div>
+    <div class="bar"></div>
+  </div>
+  <div class="timer" id="timer">0:00</div>
+  <div class="status" id="status">Connecting…</div>
+  <button class="btn" id="btnCall" onclick="startCall()" disabled>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="white">
+      <path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1-9.4 0-17-7.6-17-17 0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1L6.6 10.8z"/>
+    </svg>
+    Start Call
+  </button>
+  <button class="btn" id="btnEnd" onclick="endCall()">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="white">
+      <path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1-9.4 0-17-7.6-17-17 0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1L6.6 10.8z"/>
+    </svg>
+    End Call
+  </button>
+  <div class="badge"><div class="dot yellow" id="regDot"></div><span id="regLabel">Registering…</span></div>
+</div>
+<audio id="remoteAudio" autoplay playsinline></audio>
+
+<script>
+const DESTINATION = '+18337160594';
+const $ = id => document.getElementById(id);
+
+let client = null;
+let activeCall = null;
+let timerInterval = null;
+let elapsedSecs = 0;
+
+// ── UI helpers ────────────────────────────────────────────────────────────────
+function setStatus(msg, cls='') { const e=$('status'); e.textContent=msg; e.className='status '+cls; }
+function setViz(on) { $('viz').className='visualizer'+(on?' on':''); }
+function setAvatar(s) { $('avatar').className='avatar'+(s?' '+s:''); }
+function startTimer() {
+  elapsedSecs=0; $('timer').style.display='block';
+  timerInterval=setInterval(()=>{
+    elapsedSecs++;
+    $('timer').textContent=`${Math.floor(elapsedSecs/60)}:${String(elapsedSecs%60).padStart(2,'0')}`;
+  },1000);
+}
+function stopTimer() { clearInterval(timerInterval); $('timer').style.display='none'; }
+function showEndBtn(show) {
+  $('btnCall').style.display=show?'none':'flex';
+  $('btnEnd').style.display=show?'flex':'none';
+}
+function setRegistered(ok) {
+  $('regDot').className='dot'+(ok?'':' yellow');
+  $('regLabel').textContent=ok?'Registered · ready':'Registering…';
+  $('btnCall').disabled=!ok;
+  if(ok) setStatus('Ready — click to call','ok');
+}
+
+// ── Pre-register on page load ─────────────────────────────────────────────────
+// SIP registration happens NOW so the button fires the call instantly.
+(async function init() {
+  let cred;
+  try {
+    const res = await fetch('/api/credential');
+    cred = await res.json();
+    if (cred.error) throw new Error(cred.error);
+  } catch(e) {
+    setStatus('Credential error: '+e.message, 'err');
+    return;
+  }
+
+  client = new TelnyxWebRTC.TelnyxRTC({
+    login:    cred.sip_username,
+    password: cred.sip_password,
+    // Disable audio file downloads — cuts ~200-400ms from startup
+    ringtoneFile:  '',
+    ringbackFile:  '',
+  });
+
+  client.on('telnyx.ready', () => {
+    console.log('[Telnyx] SIP registered ✓');
+    setRegistered(true);
+  });
+
+  client.on('telnyx.notification', notification => {
+    const call = notification.call;
+    if (!call) return;
+    console.log('[Telnyx] state:', call.state);
+
+    switch (call.state) {
+      case 'requesting':
+      case 'trying':
+      case 'ringing':
+        setStatus('Ringing…','ring'); setAvatar('ringing'); break;
+
+      case 'answering':
+      case 'active':
+        setStatus('Connected · WebRTC','ok'); setAvatar('active');
+        showEndBtn(true); setViz(true); startTimer(); break;
+
+      case 'hangup':
+      case 'destroy':
+      case 'purge':
+        cleanup('Call ended'); break;
+    }
+  });
+
+  client.on('telnyx.error', err => {
+    console.error('[Telnyx] error:', err);
+    if (!activeCall) {
+      // Registration error — try reconnect
+      setStatus('Reconnecting…','ring');
+      setTimeout(()=>client.connect(), 2000);
+    } else {
+      cleanup('Connection error','err');
+    }
+  });
+
+  client.connect(); // SIP registration — happens in background while user reads the page
+})();
+
+// ── Call (SIP already registered — fires instantly) ───────────────────────────
+function startCall() {
+  if (!client) return;
+  $('btnCall').disabled = true;
+  setStatus('Calling…','ring');
+  setAvatar('ringing');
+
+  activeCall = client.newCall({
+    destinationNumber: DESTINATION,
+    audio: true,
+    video: false,
+    remoteElement: 'remoteAudio',
+  });
+}
+
+function endCall() {
+  if (activeCall) { try { activeCall.hangup(); } catch(_){} }
+  cleanup('Call ended');
+}
+
+function cleanup(msg, cls='') {
+  stopTimer(); setViz(false); setAvatar('');
+  setStatus(msg, cls);
+  showEndBtn(false);
+  $('btnCall').disabled = false;
+  activeCall = null;
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+telnyx
+fastapi
+uvicorn[standard]
+python-dotenv
+python-multipart
